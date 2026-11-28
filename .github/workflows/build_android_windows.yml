@@ -40,6 +40,10 @@ jobs:
           assert 'signingConfigs.getByName("release")' in text
           text = text.replace('signingConfigs.getByName("release")', 'signingConfigs.getByName("debug")')
           gradle.write_text(text, encoding="utf-8")
+          app = Path("simple_live_app/pubspec.yaml")
+          text = app.read_text(encoding="utf-8")
+          assert "auto_orientation_v2: ^2.3.6" in text
+          app.write_text(text.replace("auto_orientation_v2: ^2.3.6", "auto_orientation_v2: 2.3.6"), encoding="utf-8")
           core = Path('simple_live_core/pubspec.yaml')
           text = core.read_text(encoding="utf-8")
           text = text.replace('url: https://github.com/xiaoyaocz/dart_quickjs', 'url: https://github.com/xiaoyaocz/dart_quickjs\n      ref: b335f65fb577e5f355689d8a21ace6d034a5bb47')
@@ -75,6 +79,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   windows:
+    if: "!contains(github.event.head_commit.message, '[android-only]')"
     name: Windows x64 portable
     runs-on: windows-2022
     timeout-minutes: 60
