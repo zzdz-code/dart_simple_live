@@ -1,0 +1,128 @@
+name: Build Android and Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/build_android_windows.yml']
+permissions:
+  contents: read
+concurrency:
+  group: personal-build-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  FLUTTER_VERSION: '3.38.3'
+jobs:
+  android:
+    name: Android release APKs
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Prepare personal build
+        shell: python
+        run: |
+          from pathlib import Path
+          gradle = Path('simple_live_app/android/app/build.gradle.kts')
+          text = gradle.read_text()
+          start = text.index('    signingConfigs {')
+          end = text.index('    buildTypes {', start)
+          text = text[:start] + text[end:]
+          assert 'signingConfigs.getByName("release")' in text
+          text = text.replace('signingConfigs.getByName("release")', 'signingConfigs.getByName("debug")')
+          gradle.write_text(text)
+          core = Path('simple_live_core/pubspec.yaml')
+          text = core.read_text()
+          text = text.replace('url: https://github.com/xiaoyaocz/dart_quickjs', 'url: https://github.com/xiaoyaocz/dart_quickjs\n      ref: b335f65fb577e5f355689d8a21ace6d034a5bb47')
+          core.write_text(text)
+      - name: Resolve packages
+        working-directory: simple_live_app
+        run: flutter pub get
+      - name: Compile release APKs
+        working-directory: simple_live_app
+        run: flutter build apk --release --split-per-abi
+      - name: Verify and package APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            cp "simple_live_app/build/app/outputs/flutter-apk/app-${abi}-release.apk" "dist/SimpleLive-1.11.4-android-${abi}.apk"
+          done
+          sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          signer=$(find "$sdk_root/build-tools" -name apksigner -type f | sort -V | tail -1)
+          for apk in dist/*.apk; do
+            "$signer" verify --verbose --print-certs "$apk"
+          done
+          cp LICENSE dist/LICENSE.txt
+          cp simple_live_app/pubspec.lock dist/pubspec.lock
+          git rev-parse HEAD > dist/SOURCE_COMMIT.txt
+          printf '%s\n' 'Upstream: xiaoyaocz/dart_simple_live' 'Base: ba828e6783b176ea5709fcd09f0eb01dfaceeb51' 'Flutter: 3.38.3' 'Build: release; independent debug signing certificate for personal testing.' > dist/BUILD_INFO.txt
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SimpleLive-1.11.4-Android
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+  windows:
+    name: Windows x64 portable
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Pin native dependency
+        shell: python
+        run: |
+          from pathlib import Path
+          core = Path('simple_live_core/pubspec.yaml')
+          text = core.read_text()
+          text = text.replace('url: https://github.com/xiaoyaocz/dart_quickjs', 'url: https://github.com/xiaoyaocz/dart_quickjs\n      ref: b335f65fb577e5f355689d8a21ace6d034a5bb47')
+          core.write_text(text)
+      - name: Configure Windows build
+        run: flutter config --enable-windows-desktop
+      - name: Resolve packages
+        working-directory: simple_live_app
+        run: flutter pub get
+      - name: Compile Windows release
+        working-directory: simple_live_app
+        run: flutter build windows --release
+      - name: Package complete portable application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = (Resolve-Path 'simple_live_app/build/windows/x64/runner/Release').Path
+          if (-not (Test-Path "$bundle/simple_live_app.exe")) { throw 'Application executable missing' }
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $crt = Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $crt) { throw 'Visual C++ runtime directory missing' }
+          foreach ($dll in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')) {
+            Copy-Item -LiteralPath (Join-Path $crt.FullName $dll) -Destination $bundle
+          }
+          Copy-Item LICENSE "$bundle/LICENSE.txt"
+          @('Simple Live 1.11.4','Windows x64 portable build','Extract the entire ZIP into a folder, then run simple_live_app.exe.','Keep all DLL files and the data folder next to the executable.','Upstream: xiaoyaocz/dart_simple_live','Base: ba828e6783b176ea5709fcd09f0eb01dfaceeb51','Flutter: 3.38.3') | Set-Content "$bundle/README.txt"
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Compress-Archive -Path "$bundle/*" -DestinationPath dist/SimpleLive-1.11.4-windows-x64-portable.zip
+          Copy-Item simple_live_app/pubspec.lock dist/pubspec.lock
+          git rev-parse HEAD | Set-Content dist/SOURCE_COMMIT.txt
+          Get-FileHash dist/*.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } | Set-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SimpleLive-1.11.4-Windows-x64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
