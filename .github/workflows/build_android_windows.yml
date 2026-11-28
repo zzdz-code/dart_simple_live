@@ -42,8 +42,11 @@ jobs:
           gradle.write_text(text, encoding="utf-8")
           app = Path("simple_live_app/pubspec.yaml")
           text = app.read_text(encoding="utf-8")
-          assert "auto_orientation_v2: ^2.3.6" in text
-          app.write_text(text.replace("auto_orientation_v2: ^2.3.6", "auto_orientation_v2: 2.3.6"), encoding="utf-8")
+          import re
+          text = re.sub(r"^(  [a-zA-Z0-9_]+:\s*)\^([^\s#]+)", r"\g<1>\g<2>", text, flags=re.MULTILINE)
+          assert "dependency_overrides:" not in text
+          text += "\ndependency_overrides:\n  path_provider_android: 2.2.22\n  url_launcher_android: 6.3.28\n  screen_brightness_android: 2.1.3\n"
+          app.write_text(text, encoding="utf-8")
           core = Path('simple_live_core/pubspec.yaml')
           text = core.read_text(encoding="utf-8")
           text = text.replace('url: https://github.com/xiaoyaocz/dart_quickjs', 'url: https://github.com/xiaoyaocz/dart_quickjs\n      ref: b335f65fb577e5f355689d8a21ace6d034a5bb47')
