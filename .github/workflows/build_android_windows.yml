@@ -43,7 +43,9 @@ jobs:
           app = Path("simple_live_app/pubspec.yaml")
           text = app.read_text(encoding="utf-8")
           import re
-          text = re.sub(r"^(  [a-zA-Z0-9_]+:\s*)\^([^\s#]+)", r"\g<1>\g<2>", text, flags=re.MULTILINE)
+          main, dev = text.split("\ndev_dependencies:", 1)
+          main = re.sub(r"^(  [a-zA-Z0-9_]+:\s*)\^([^\s#]+)", r"\g<1>\g<2>", main, flags=re.MULTILINE)
+          text = main + "\ndev_dependencies:" + dev
           assert "dependency_overrides:" not in text
           text += "\ndependency_overrides:\n  path_provider_android: 2.2.22\n  url_launcher_android: 6.3.28\n  screen_brightness_android: 2.1.3\n"
           app.write_text(text, encoding="utf-8")
